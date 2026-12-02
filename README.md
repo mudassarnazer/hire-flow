@@ -227,3 +227,5 @@ Repository: [github.com/mudassarnazer/hire-flow](https://github.com/mudassarnaze
 <p align="center">
   <sub>HIRE-FLOW · Recruitment and Campus Placement Management Platform</sub>
 </p>
+
+<!-- Frontend development continues incrementally. -->
