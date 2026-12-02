@@ -229,3 +229,5 @@ Repository: [github.com/mudassarnazer/hire-flow](https://github.com/mudassarnaze
 </p>
 
 <!-- Frontend development continues incrementally. -->
+
+<!-- Dashboard functionality is currently prototype-based. -->
