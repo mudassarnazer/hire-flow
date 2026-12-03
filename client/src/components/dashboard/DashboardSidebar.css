@@ -312,7 +312,9 @@
   background: rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  z-index: 50;
+  /* z-index must exceed the site Navbar (z-index: 100) so the backdrop
+     and drawer are fully interactive when the mobile drawer is open */
+  z-index: 105;
   animation: fadeIn 0.2s ease-out both;
 }
 
@@ -330,7 +332,9 @@
     left: 0;
     width: 280px;
     height: 100vh;
-    z-index: 60;
+    /* Must exceed the site Navbar (z-index: 100) and the backdrop (105)
+       so the drawer and its close button are always fully interactive */
+    z-index: 110;
     transform: translateX(-100%);
     box-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
   }
