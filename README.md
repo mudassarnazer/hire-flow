@@ -182,14 +182,14 @@ The backend is not currently available as a runnable service; the `server/` work
 
 ## Development Progress
 
-| Milestone | Focus | Status |
+| Milestone | Focus | Status || Frontend Milestone | Dashboard, responsive navigation, themes, accessibility and final validation | Completed |
 |---|---|---|
 | Day 1 | Requirements, project structure, environment setup | Completed |
 | Day 2 | React + Vite setup and landing page | Completed |
 | Day 3 | Reusable components and student dashboard | Completed |
 | Day 4 | React state, search, filtering, modal, dynamic metrics | Completed |
 | Day 5 | Tailwind CSS and UI refinement | Not started |
-| Later milestones | Backend, databases, APIs, authentication, AI, testing and deployment | Planned |
+| Later milestones | Backend, databases, APIs, authentication, AI, testing and deployment | Planned || The frontend prototype has completed its current development and validation scope. Backend APIs, PostgreSQL integration, authentication and persistent application data remain planned implementation work.
 
 Daily learning logs are available in [`docs/daily-learning/`](docs/daily-learning/).
 ## Recent Frontend Updates
