@@ -122,3 +122,10 @@ Planned focus:
 
 **Milestone:** Day 6 — SQL Fundamentals & PostgreSQL  
 **Result:** Learning and initial database schema milestone completed.
+## 9. Day 6 Completion Notes
+
+- PostgreSQL environment configured successfully.
+- Initial relational database schema established.
+- SQL query exercises and transaction rollback practiced.
+- Database learning milestone documented.
+- Ready to proceed to Node.js backend fundamentals.
