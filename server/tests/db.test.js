@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createDbPool, checkDatabaseHealth, closeDbPool } from '../src/config/db.js';
+import {
+  createDbPool,
+  checkDatabaseHealth,
+  closeDbPool,
+  getSafeDbDiagnosticContext,
+} from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { parseEnv } from '../src/config/env.js';
 
@@ -71,4 +76,27 @@ test('HTTP server binds with valid config, serves /api/v1/health, and closes cle
       server.close((err) => (err ? reject(err) : resolve()))
     );
   }
+});
+
+test('getSafeDbDiagnosticContext reports non-secret connection metadata and never leaks passwords', () => {
+  const pgCtx = getSafeDbDiagnosticContext(TEST_ENV);
+  assert.equal(pgCtx.configSource, 'PG*');
+  assert.equal(pgCtx.host, 'localhost');
+  assert.equal(pgCtx.port, 5432);
+  assert.equal(pgCtx.database, 'hireflow_dev');
+  assert.equal(pgCtx.username, 'postgres');
+  assert.equal(JSON.stringify(pgCtx).includes('placeholder-test-value'), false);
+
+  const urlEnv = parseEnv({
+    NODE_ENV: 'test',
+    CLIENT_ORIGIN: 'http://localhost:5173',
+    DATABASE_URL: 'postgresql://dbuser:verysecret999@db.local:5433/hireflow_dev',
+  });
+  const urlCtx = getSafeDbDiagnosticContext(urlEnv);
+  assert.equal(urlCtx.configSource, 'DATABASE_URL');
+  assert.equal(urlCtx.host, 'db.local');
+  assert.equal(urlCtx.port, 5433);
+  assert.equal(urlCtx.database, 'hireflow_dev');
+  assert.equal(urlCtx.username, 'dbuser');
+  assert.equal(JSON.stringify(urlCtx).includes('verysecret999'), false);
 });

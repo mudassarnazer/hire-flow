@@ -78,9 +78,10 @@ export function createErrorHandler({ isProduction = false } = {}) {
           `[error] ${req.method} ${req.originalUrl} -> ${normalized.statusCode} (${normalized.code}): ${safeMessage}`
         );
       } else {
+        const safeStack = err?.stack ? redactSensitiveText(err.stack) : '';
         console.error(
           `[error] ${req.method} ${req.originalUrl} -> ${normalized.statusCode} (${normalized.code}): ${safeMessage}`,
-          err?.stack || ''
+          safeStack
         );
       }
     }

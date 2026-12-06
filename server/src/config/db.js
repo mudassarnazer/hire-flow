@@ -43,6 +43,40 @@ export function createDbPool(env) {
 }
 
 /**
+ * Return non-secret PostgreSQL connection target metadata for temporary diagnostics.
+ * Never returns passwords or full connection strings.
+ *
+ * @param {Readonly<Record<string, unknown>>} env
+ */
+export function getSafeDbDiagnosticContext(env) {
+  const meta = env.__diagnosticMeta || {};
+  if (env.DATABASE_URL) {
+    const parsed = new URL(env.DATABASE_URL);
+    return {
+      configSource: 'DATABASE_URL',
+      envFilePath: meta.envFilePath || null,
+      envFileLoaded: Boolean(meta.envFileLoaded),
+      preExistingKeys: meta.preExistingKeys || [],
+      host: parsed.hostname || null,
+      port: parsed.port ? Number(parsed.port) : 5432,
+      database: parsed.pathname ? parsed.pathname.replace(/^\//, '') : null,
+      username: parsed.username ? decodeURIComponent(parsed.username) : null,
+    };
+  }
+
+  return {
+    configSource: 'PG*',
+    envFilePath: meta.envFilePath || null,
+    envFileLoaded: Boolean(meta.envFileLoaded),
+    preExistingKeys: meta.preExistingKeys || [],
+    host: env.PGHOST || null,
+    port: env.PGPORT || 5432,
+    database: env.PGDATABASE || null,
+    username: env.PGUSER || null,
+  };
+}
+
+/**
  * Verify PostgreSQL connectivity with a minimal parameterized/constant query.
  * Returns a boolean without leaking infrastructure or credential details.
  *

@@ -48,6 +48,12 @@ const originSchema = z
     return parsed.origin;
   });
 
+const PLACEHOLDER_PASSWORDS = new Set(['change_me', 'your_password', 'replace_me']);
+
+function isPlaceholderPassword(value) {
+  return typeof value === 'string' && PLACEHOLDER_PASSWORDS.has(value.trim().toLowerCase());
+}
+
 const databaseUrlSchema = z
   .string()
   .trim()
@@ -59,7 +65,15 @@ const databaseUrlSchema = z
     } catch {
       return false;
     }
-  }, 'DATABASE_URL must be a valid postgres:// or postgresql:// connection URI');
+  }, 'DATABASE_URL must be a valid postgres:// or postgresql:// connection URI')
+  .refine((val) => {
+    try {
+      const parsed = new URL(val);
+      return !isPlaceholderPassword(decodeURIComponent(parsed.password || ''));
+    } catch {
+      return false;
+    }
+  }, 'DATABASE_URL contains an unedited placeholder password');
 
 const envSchema = z
   .object({
@@ -72,7 +86,11 @@ const envSchema = z
     PGPORT: z.coerce.number().int().min(1).max(65535).optional(),
     PGDATABASE: z.string().trim().min(1).optional(),
     PGUSER: z.string().trim().min(1).optional(),
-    PGPASSWORD: z.string().min(1).optional(),
+    PGPASSWORD: z
+      .string()
+      .min(1)
+      .refine((val) => !isPlaceholderPassword(val), 'PGPASSWORD still uses a template placeholder value')
+      .optional(),
 
     DB_SSL: booleanFlagSchema,
     DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
@@ -126,13 +144,39 @@ export function parseEnv(rawEnv = process.env) {
   return Object.freeze(parsed);
 }
 
+export function getEnvFilePath() {
+  return SERVER_ENV_PATH;
+}
+
 /**
  * Load server/.env (if present, without overriding pre-set process.env) and validate.
  *
  * @param {string} [envFilePath=SERVER_ENV_PATH]
  * @returns {Readonly<Record<string, unknown>>}
  */
-export function loadEnv(envFilePath = SERVER_ENV_PATH) {
-  dotenv.config({ path: envFilePath, override: false, quiet: true });
-  return parseEnv(process.env);
+export function loadEnv(
+  envFilePath =
+    process.env.NODE_ENV === 'test' && process.env.HIREFLOW_ENV_FILE
+      ? process.env.HIREFLOW_ENV_FILE
+      : SERVER_ENV_PATH
+) {
+  const preExistingKeys = ['DATABASE_URL', 'PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD']
+    .filter((key) => process.env[key] !== undefined && process.env[key] !== '');
+
+  const dotenvResult = dotenv.config({ path: envFilePath, override: false, quiet: true });
+  const env = parseEnv(process.env);
+
+  const loadedFromDotenvKeys = dotenvResult.parsed ? Object.keys(dotenvResult.parsed) : [];
+
+  return Object.freeze({
+    ...env,
+    __diagnosticMeta: Object.freeze({
+      envFilePath,
+      envFileLoaded: Boolean(dotenvResult.parsed),
+      preExistingKeys,
+      loadedFromDotenvKeys: loadedFromDotenvKeys.filter((k) =>
+        ['DATABASE_URL', 'PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD'].includes(k)
+      ),
+    }),
+  });
 }

@@ -1,5 +1,10 @@
 import { loadEnv } from './config/env.js';
-import { createDbPool, checkDatabaseHealth, closeDbPool } from './config/db.js';
+import {
+  createDbPool,
+  checkDatabaseHealth,
+  closeDbPool,
+  getSafeDbDiagnosticContext,
+} from './config/db.js';
 import { createApp } from './app.js';
 
 let env;
@@ -20,17 +25,35 @@ const server = app.listen(env.PORT, () => {
   console.log(`[server] HIRE-FLOW API listening on port ${env.PORT} (${env.NODE_ENV})`);
 });
 
+const dbDiagContext =
+  env.NODE_ENV !== 'production' ? getSafeDbDiagnosticContext(env) : undefined;
+
 // Perform non-blocking startup database connectivity check without exposing credentials.
 checkDatabaseHealth(pool)
   .then((ok) => {
     if (ok) {
-      console.log('[db] PostgreSQL connection verified');
+      if (dbDiagContext) {
+        console.log('[db] PostgreSQL connection verified', dbDiagContext);
+      } else {
+        console.log('[db] PostgreSQL connection verified');
+      }
     } else {
-      console.warn('[db] PostgreSQL health check returned unexpected result');
+      console.warn(
+        '[db] PostgreSQL health check returned unexpected result',
+        dbDiagContext || ''
+      );
     }
   })
   .catch((err) => {
-    console.warn('[db] Initial PostgreSQL check failed:', err?.code || err?.name || 'UNKNOWN');
+    const errorCode = err?.code || err?.name || 'UNKNOWN';
+    if (dbDiagContext) {
+      console.warn('[db] Initial PostgreSQL check failed:', {
+        ...dbDiagContext,
+        errorCode,
+      });
+    } else {
+      console.warn('[db] Initial PostgreSQL check failed:', errorCode);
+    }
   });
 
 let isShuttingDown = false;

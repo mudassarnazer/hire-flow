@@ -216,6 +216,7 @@ test('Server process fails fast on missing configuration when launched directly'
     env: {
       PATH: process.env.PATH,
       NODE_ENV: 'test',
+      HIREFLOW_ENV_FILE: path.join(__dirname, 'nonexistent.env'),
     },
     encoding: 'utf8',
     timeout: 5000,

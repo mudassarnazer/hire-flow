@@ -77,3 +77,20 @@ test('parseEnv rejects non-postgres DATABASE_URL without echoing its value', () 
     }
   );
 });
+
+test('parseEnv rejects template placeholder PGPASSWORD and DATABASE_URL passwords', () => {
+  assert.throws(
+    () => parseEnv({ ...BASE_ENV, PGPASSWORD: 'CHANGE_ME' }),
+    /placeholder/i
+  );
+
+  assert.throws(
+    () =>
+      parseEnv({
+        NODE_ENV: 'development',
+        CLIENT_ORIGIN: 'http://localhost:5173',
+        DATABASE_URL: 'postgresql://postgres:CHANGE_ME@localhost:5432/hireflow_dev',
+      }),
+    /placeholder/i
+  );
+});
