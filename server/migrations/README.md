@@ -33,13 +33,27 @@ This table is isolated from `users`, `students`, `companies`, `jobs`, and `appli
 
 ---
 
+## Role Separation & Environment Configuration
+
+Migrations and the runtime API use **separate least-privilege PostgreSQL roles** and **separate environment variables**:
+
+| Concern | PostgreSQL Role | Environment Variables | Privileges |
+|---|---|---|---|
+| API runtime (`src/server.js`) | `hireflow_app` | `DATABASE_URL` or `PGHOST`/`PGPORT`/`PGDATABASE`/`PGUSER`/`PGPASSWORD` | `CONNECT`, schema `USAGE`, table `SELECT`/`INSERT`/`UPDATE`/`DELETE`, sequence `USAGE` (no DDL, no `schema_migrations`) |
+| Migration CLI (`scripts/migrate.js`) | `hireflow_migrator` | `MIGRATION_DATABASE_URL` or `MIGRATION_PGHOST`/`MIGRATION_PGPORT`/`MIGRATION_PGDATABASE`/`MIGRATION_PGUSER`/`MIGRATION_PGPASSWORD` | Non-superuser owner of `public` tables/sequences & `schema_migrations`, schema `USAGE`/`CREATE` |
+
+- `scripts/migrate.js` uses `loadMigrationEnv()` and `createMigrationPool()`, which **never** fall back to runtime `DATABASE_URL` or `PG*` credentials.
+- Both `DATABASE_URL` and `MIGRATION_DATABASE_URL` must include a `postgres://` or `postgresql://` scheme, username, non-placeholder password, hostname, and database name.
+- Runtime servers do not need (and in production should not receive) `MIGRATION_*` variables.
+- Migration queries default to `MIGRATION_QUERY_TIMEOUT_MS=60000` (separate from runtime's `DB_QUERY_TIMEOUT_MS=5000`).
+- **TLS / SSL behavior**: `DB_SSL` (runtime) and `MIGRATION_DB_SSL` (migrations, defaulting to `DB_SSL`) pass an explicit `ssl` option (`{ rejectUnauthorized: true }` when `true`, or `false` when `false`) to `pg.Pool`. Because an explicit `ssl: false` overrides `?sslmode=` query parameters in connection URLs, set `DB_SSL=true` / `MIGRATION_DB_SSL=true` whenever TLS is required (such as non-local or managed PostgreSQL). Keeping the default `false` is intended only for local development over `localhost` without TLS.
+
+---
+
 ## Workflow 1: Initialize a Fresh Database (e.g., `hireflow_test` or new environment)
 
-1. Create an empty PostgreSQL database (never run against an existing populated DB):
-   ```sql
-   CREATE DATABASE hireflow_fresh;
-   ```
-2. Point `server/.env` (or environment variables) to the fresh database.
+1. Create an empty PostgreSQL database and provision `hireflow_migrator` and `hireflow_app` (including `ALTER DEFAULT PRIVILEGES FOR ROLE hireflow_migrator IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO hireflow_app` and `GRANT USAGE ON SEQUENCES TO hireflow_app` **before** running `001_baseline_schema.sql`).
+2. Configure `MIGRATION_*` credentials for `hireflow_migrator` in `server/.env` (or environment variables).
 3. Apply all pending migrations:
    ```powershell
    npm --prefix server run migrate:up
@@ -53,13 +67,15 @@ This table is isolated from `users`, `students`, `companies`, `jobs`, and `appli
 For an already-populated database where `users`, `students`, `companies`, `jobs`, and `applications` already exist:
 
 1. **Do NOT run `001_baseline_schema.sql`** against `hireflow_dev`.
-2. Record the baseline safely without modifying existing tables or rows:
+2. Provision `hireflow_migrator` (transferring ownership of existing tables/sequences) and `hireflow_app` (granting runtime CRUD + sequence `USAGE` + `ALTER DEFAULT PRIVILEGES` for future tables).
+3. Configure `MIGRATION_*` credentials in `server/.env` (never committed).
+4. Record the baseline safely without modifying existing tables or rows:
    ```powershell
    npm --prefix server run migrate:baseline
    ```
    This verifies that all five baseline tables already exist, creates `public.schema_migrations` (`IF NOT EXISTS`), and inserts `001_baseline_schema.sql` with its SHA-256 checksum (`ON CONFLICT (version) DO NOTHING`).
-3. Check status at any time (read-only):
+5. Check status at any time (read-only):
    ```powershell
    npm --prefix server run migrate:status
    ```
-4. Future migrations (`002_*.sql`, etc.) can then be applied cleanly with `npm --prefix server run migrate:up`.
+6. Future migrations (`002_*.sql`, etc.) can then be applied cleanly with `npm --prefix server run migrate:up`.
