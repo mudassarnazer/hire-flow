@@ -1,5 +1,5 @@
 import { ZodError } from 'zod';
-import { AppError } from '../utils/errors.js';
+import { AppError, redactSensitiveText } from '../utils/errors.js';
 
 const PG_UNAVAILABLE_CODES = new Set([
   'ECONNREFUSED',
@@ -15,18 +15,6 @@ const PG_UNAVAILABLE_CODES = new Set([
   '08001', // sqlclient_unable_to_establish_sqlconnection
   '08006', // connection_failure
 ]);
-
-/**
- * Redact potential database URIs or credential fragments from log strings.
- *
- * @param {string} message
- * @returns {string}
- */
-function redactSensitiveText(message) {
-  return String(message || '')
-    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[REDACTED]')
-    .replace(/password\s*=\s*[^\s,;]+/gi, 'password=[REDACTED]');
-}
 
 function normalizeError(err) {
   if (err instanceof AppError) {

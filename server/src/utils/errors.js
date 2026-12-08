@@ -40,6 +40,18 @@ export class NotFoundError extends AppError {
   }
 }
 
+/**
+ * Redact potential database URIs or credential fragments from log strings.
+ *
+ * @param {string} message
+ * @returns {string}
+ */
+export function redactSensitiveText(message) {
+  return String(message || '')
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[REDACTED]')
+    .replace(/(?:migration_)?(?:pg)?password\s*=\s*[^\s,;]+/gi, 'password=[REDACTED]');
+}
+
 export class DatabaseUnavailableError extends AppError {
   constructor(message = 'Database service unavailable') {
     super(message, 503, 'DATABASE_UNAVAILABLE');
