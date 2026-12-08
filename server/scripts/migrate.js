@@ -1,5 +1,6 @@
-import { loadEnv } from '../src/config/env.js';
-import { createDbPool, closeDbPool } from '../src/config/db.js';
+import { loadMigrationEnv } from '../src/config/env.js';
+import { createMigrationPool, closeDbPool } from '../src/config/db.js';
+import { redactSensitiveText } from '../src/utils/errors.js';
 import {
   getMigrationStatus,
   baselineExistingDatabase,
@@ -13,10 +14,12 @@ if (!['status', 'baseline', 'up'].includes(command)) {
   process.exit(1);
 }
 
-const env = loadEnv();
-const pool = createDbPool(env);
+let pool;
 
 try {
+  const migrationEnv = loadMigrationEnv();
+  pool = createMigrationPool(migrationEnv);
+
   if (command === 'status') {
     const status = await getMigrationStatus(pool);
     console.log(JSON.stringify(status, null, 2));
@@ -29,7 +32,8 @@ try {
     console.log(JSON.stringify(status, null, 2));
   }
 } catch (err) {
-  console.error('[migrate] Error:', err?.message || err?.code || 'UNKNOWN');
+  const safeError = redactSensitiveText(err?.message || err?.code || 'UNKNOWN');
+  console.error('[migrate] Error:', safeError);
   process.exitCode = 1;
 } finally {
   await closeDbPool(pool);
