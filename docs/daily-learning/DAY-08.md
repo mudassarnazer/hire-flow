@@ -1,37 +1,44 @@
-New-Item -ItemType Directory -Force docs/daily-learning | Out-Null
-
-@'
-# DAY 08 — Backend Security & Credential Separation
+# DAY 08 — HIREFLOW Backend Security & Database Credential Separation
 
 **Project:** HIREFLOW  
 **Date:** 09 December 2026  
 **Developer:** MUDASSAR NAZER
 
-## Objectives
-- Establish PostgreSQL least-privilege roles.
-- Separate runtime and migration credentials.
-- Harden backend environment validation and error handling.
+## 1. Objectives
+
+- Establish PostgreSQL least-privilege architecture.
+- Separate runtime and migration database credentials.
+- Harden backend environment validation.
+- Implement secure error and credential redaction.
 - Verify database permissions and migration integrity.
-- Perform regression testing and Git secret auditing.
+- Execute backend regression tests.
+- Audit Git history for accidental secret exposure.
 
-## PostgreSQL Role Architecture
+## 2. PostgreSQL Role Architecture
 
-### hireflow_app
-Dedicated runtime database role.
+Two dedicated PostgreSQL roles were configured.
+
+### hireflow_app — Runtime Role
+
+- Application database connectivity.
 - SELECT, INSERT, UPDATE and DELETE on application tables.
 - USAGE and SELECT on application identity sequences.
 - No access to schema_migrations.
-- No DDL privileges or superuser privileges.
+- No DDL privileges.
+- No superuser privileges.
 
-### hireflow_migrator
-Dedicated migration role.
+### hireflow_migrator — Migration Role
+
 - Owns application tables and migration history.
-- Can access migration tracking information.
-- Has permissions required for database migrations.
+- Access to migration tracking information.
+- Permissions required for database migrations.
+- No superuser privileges.
 
-## Backend Credential Separation
+## 3. Backend Credential Separation
 
-Runtime configuration uses:
+Runtime and migration configurations were separated.
+
+**Runtime environment:**
 - PGHOST
 - PGPORT
 - PGDATABASE
@@ -39,7 +46,7 @@ Runtime configuration uses:
 - PGPASSWORD
 - DB_SSL
 
-Migration configuration uses:
+**Migration environment:**
 - MIGRATION_PGHOST
 - MIGRATION_PGPORT
 - MIGRATION_PGDATABASE
@@ -49,71 +56,90 @@ Migration configuration uses:
 
 Separate environment loaders and PostgreSQL connection pools were implemented.
 
-Additional security improvements:
+Additional improvements:
 - PostgreSQL connection URL validation.
 - Placeholder password rejection.
 - Sensitive credential redaction.
 - Explicit SSL configuration.
 - Runtime and migration environment isolation.
 
-## Verification Results
+The local server/.env file was updated with separate credentials and remains Git-ignored.
 
-| Check | Result |
+## 4. Security Verification
+
+| Verification | Result |
 |---|---|
 | Runtime authentication | PASS |
 | Migration authentication | PASS |
 | Runtime access to schema_migrations | DENIED |
-| Runtime DDL permissions | DENIED |
+| Runtime DDL execution | DENIED |
 | Migration history access | PASS |
-| Baseline migration checksum | MATCH |
-| PostgreSQL application roles superuser privileges | NONE |
+| Application roles superuser privileges | NONE |
 
-## Migration Status
+Runtime permission denials returned PostgreSQL error code 42501.
 
-Command: `npm --prefix server run migrate:status`
+## 5. Migration Integrity
 
-- Migration: `001_baseline_schema.sql`
+Command:
+
+`npm --prefix server run migrate:status`
+
+Verified:
+- Migration: 001_baseline_schema.sql
 - Applied: true
 - Checksum match: true
-- No migrations executed during Day 08.
+- Applied timestamp: 2026-12-06T19:06:51.198Z
 
-## Backend Testing
+No migrations were executed during this stage.
 
-Command: `npm --prefix server test`
+## 6. Backend Testing
 
-- Passed: 40
-- Failed: 0
-- Skipped: 0
-- Cancelled: 0
+Command:
 
-**Result: 40/40 tests passed**, as reported by Antigravity.
+`npm --prefix server test`
 
-## Git Security Audit
+| Metric | Result |
+|---|---:|
+| Passed | 40 |
+| Failed | 0 |
+| Skipped | 0 |
+| Cancelled | 0 |
 
-- `server/.env` is ignored by Git.
-- `server/.env` is not tracked.
+**Result: 40/40 tests passed.**
+
+## 7. Git Security Audit
+
+- server/.env is ignored.
+- server/.env is not tracked.
 - No staged files were present during the audit.
-- Latest three implementation commits were scanned.
+- Latest three implementation commits were inspected.
 - No real credentials were identified.
-- `README-BACKUP.md` remains untracked and untouched.
+- README-BACKUP.md remains untracked and untouched.
 
-## Final Outcome
+## 8. Implementation Commits
+
+- a7b29a6 — feat(db): separate runtime and migration credentials
+- 5afc274 — fix(security): harden database errors and configuration
+- cac7f38 — docs(db): document role-separated credentials
+- 65c3b0d — docs: update project and learning documentation
+
+## 9. Final Outcome
 
 The PostgreSQL runtime and migration identities are separated. Normal application runtime no longer requires PostgreSQL superuser credentials.
 
-Credential cutover, permission verification, migration status verification, backend regression testing and Git secret auditing were reported successful.
+Credential cutover, permission verification, migration integrity verification, backend regression testing and Git secret auditing were reported successful.
 
-**DAY 08: COMPLETED**
+**DAY 08 — COMPLETED**
 
-## Next Milestone — DAY 09
+## 10. Next Milestone — DAY 09
 
-Authentication and Authorization:
-1. User registration.
+Authentication and Authorization implementation:
+
+1. User registration API.
 2. Secure password hashing.
 3. Login API.
 4. Authentication middleware.
 5. Role-based authorization.
 6. Object-level authorization and IDOR prevention.
-7. Authentication and authorization tests.
-8. Frontend integration.
-'@ | Set-Content -Path docs/daily-learning/DAY-08.md -Encoding utf8
+7. Security and regression testing.
+8. Frontend authentication integration.
