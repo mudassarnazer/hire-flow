@@ -6,6 +6,7 @@ This directory holds version-controlled SQL migrations for HIRE-FLOW.
 
 - [`001_baseline_schema.sql`](./001_baseline_schema.sql): Exact snapshot of the existing `hireflow_dev` `public` schema (`users`, `students`, `companies`, `jobs`, `applications`, and `idx_users_email`), captured read-only from PostgreSQL 19.
 - **Do not edit `001_baseline_schema.sql` after baselining.** Any future schema adjustments (e.g., `students.cgpa` precision, case-insensitive email uniqueness, `TIMESTAMPTZ` columns, or `ON DELETE` rules) must go into `002_*.sql` and later migrations.
+- **Runner-owned transactions:** New migration files (`002_*.sql` and later) must **not** contain top-level `BEGIN`, `COMMIT`, `ROLLBACK`, or `SAVEPOINT` statements. `applyPendingMigrations()` exclusively owns `BEGIN`/`COMMIT`/`ROLLBACK` under `pg_advisory_lock(849201734)` so DDL and `public.schema_migrations` commit or roll back atomically.
 
 ### Observed Schema Notes (Preserved Faithfully in `001`)
 

@@ -77,6 +77,7 @@ The Day 08 cutover verification reported:
 4. Grant new runtime permissions explicitly when new tables or sequences are introduced.
 5. Keep migration credentials separate from production runtime credentials.
 6. Revalidate role permissions when the database schema changes.
+7. For authentication (`002_authentication_sessions.sql`), `hireflow_app` has zero direct table access to `users` and `user_sessions` (enforced via `REVOKE ALL` and `RESTRICTIVE` deny-all RLS) and interacts only via `SECURITY DEFINER` `auth_*` functions with `SET search_path = pg_catalog`. Default privileges for `hireflow_migrator` no longer auto-grant table/sequence/function access to `hireflow_app` or `PUBLIC`.
 
 ## 7. Security Boundary
 
