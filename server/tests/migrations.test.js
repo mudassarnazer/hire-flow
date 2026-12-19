@@ -8,6 +8,7 @@ import {
   BASELINE_VERSION,
   MIGRATION_LOCK_ID,
   applyPendingMigrations,
+  assertNoTransactionControlStatements,
   baselineExistingDatabase,
   computeMigrationChecksum,
   getMigrationStatus,
@@ -230,6 +231,179 @@ test('applyPendingMigrations acquires advisory lock, runs pending migration, and
     assert.ok(queries.some((q) => q.sql === 'BEGIN'));
     assert.ok(queries.some((q) => q.sql === 'ROLLBACK'));
     assert.ok(queries.some((q) => q.sql.includes('pg_advisory_unlock') && q.params?.[0] === MIGRATION_LOCK_ID));
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('applyPendingMigrations commits DDL and schema_migrations atomically on success', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hireflow-mig-ok-'));
+  const queries = [];
+  const applied = [];
+
+  try {
+    const sql = 'CREATE TABLE public.example_ok (id bigint PRIMARY KEY);';
+    await fs.writeFile(path.join(tempDir, '002_example_ok.sql'), sql);
+
+    const mockPool = {
+      async connect() {
+        return {
+          release() {},
+          async query(q, params) {
+            queries.push(q);
+            if (q.includes("to_regclass('public.schema_migrations')")) return { rows: [{ exists: true }] };
+            if (q.includes('FROM public.schema_migrations')) return { rows: applied };
+            if (q.includes('INSERT INTO public.schema_migrations')) {
+              applied.push({ version: params[0], checksum: params[1], applied_at: '2026-12-19T00:00:00Z' });
+            }
+            return { rows: [] };
+          },
+        };
+      },
+    };
+
+    await applyPendingMigrations(mockPool, tempDir);
+
+    const beginIdx = queries.indexOf('BEGIN');
+    const ddlIdx = queries.indexOf(sql);
+    const trackIdx = queries.findIndex((q) => q.includes('INSERT INTO public.schema_migrations'));
+    const commitIdx = queries.indexOf('COMMIT');
+
+    assert.ok(beginIdx !== -1 && ddlIdx > beginIdx && trackIdx > ddlIdx && commitIdx > trackIdx);
+    assert.equal(queries.includes('ROLLBACK'), false);
+    assert.equal(applied.length, 1);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('applyPendingMigrations rolls back DDL when schema_migrations tracking insert fails', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hireflow-mig-track-fail-'));
+  const queries = [];
+
+  try {
+    await fs.writeFile(path.join(tempDir, '002_track_fail.sql'), 'CREATE TABLE public.t1 (id int);');
+
+    const mockPool = {
+      async connect() {
+        return {
+          release() {},
+          async query(q) {
+            queries.push(q);
+            if (q.includes("to_regclass('public.schema_migrations')")) return { rows: [{ exists: true }] };
+            if (q.includes('FROM public.schema_migrations')) return { rows: [] };
+            if (q.includes('INSERT INTO public.schema_migrations')) {
+              throw new Error('simulated tracking failure');
+            }
+            return { rows: [] };
+          },
+        };
+      },
+    };
+
+    await assert.rejects(() => applyPendingMigrations(mockPool, tempDir), /simulated tracking failure/);
+    assert.ok(queries.includes('BEGIN'));
+    assert.ok(queries.includes('ROLLBACK'));
+    assert.equal(queries.includes('COMMIT'), false);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('applyPendingMigrations rejects transaction-control statements in pending migrations while allowing already-applied baseline', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hireflow-mig-tx-reject-'));
+
+  try {
+    const baselineSql = 'BEGIN;\nCREATE TABLE public.users (id int);\nCOMMIT;\n';
+    await fs.writeFile(path.join(tempDir, '001_baseline_schema.sql'), baselineSql);
+    await fs.writeFile(path.join(tempDir, '002_bad_tx.sql'), 'BEGIN;\nCREATE TABLE public.bad (id int);\nCOMMIT;\n');
+
+    const baselineChecksum = computeMigrationChecksum(baselineSql);
+
+    const mockPool = {
+      async connect() {
+        return {
+          release() {},
+          async query(q) {
+            if (q.includes("to_regclass('public.schema_migrations')")) return { rows: [{ exists: true }] };
+            if (q.includes('FROM public.schema_migrations')) {
+              return { rows: [{ version: '001_baseline_schema.sql', checksum: baselineChecksum, applied_at: '2026-12-06T00:00:00Z' }] };
+            }
+            return { rows: [] };
+          },
+        };
+      },
+    };
+
+    await assert.rejects(
+      () => applyPendingMigrations(mockPool, tempDir),
+      /must not contain transaction-control statements/
+    );
+
+    // Dollar-quoted PL/pgSQL BEGIN/END blocks must be allowed
+    assert.doesNotThrow(() =>
+      assertNoTransactionControlStatements(
+        'DO $$ BEGIN RAISE NOTICE \'ok\'; END $$; CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END; $$;',
+        '002_ok.sql'
+      )
+    );
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('applyPendingMigrations serializes concurrent runners via advisory lock and avoids duplicate execution', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hireflow-mig-concurrent-'));
+  let lockHeld = false;
+  const waitQueue = [];
+  const applied = [];
+  let ddlExecutions = 0;
+
+  try {
+    await fs.writeFile(path.join(tempDir, '002_concurrent.sql'), 'CREATE TABLE public.c1 (id int);');
+
+    const mockPool = {
+      async connect() {
+        return {
+          release() {},
+          async query(q, params) {
+            if (q.includes('pg_advisory_lock')) {
+              if (lockHeld) {
+                await new Promise((resolve) => waitQueue.push(resolve));
+              }
+              lockHeld = true;
+              return { rows: [] };
+            }
+            if (q.includes('pg_advisory_unlock')) {
+              lockHeld = false;
+              const next = waitQueue.shift();
+              if (next) next();
+              return { rows: [] };
+            }
+            if (q.includes("to_regclass('public.schema_migrations')")) return { rows: [{ exists: true }] };
+            if (q.includes('FROM public.schema_migrations')) return { rows: [...applied] };
+            if (q === 'CREATE TABLE public.c1 (id int);') {
+              ddlExecutions += 1;
+              await new Promise((resolve) => setTimeout(resolve, 25));
+              return { rows: [] };
+            }
+            if (q.includes('INSERT INTO public.schema_migrations')) {
+              applied.push({ version: params[0], checksum: params[1], applied_at: '2026-12-19T00:00:00Z' });
+              return { rows: [] };
+            }
+            return { rows: [] };
+          },
+        };
+      },
+    };
+
+    await Promise.all([
+      applyPendingMigrations(mockPool, tempDir),
+      applyPendingMigrations(mockPool, tempDir),
+    ]);
+
+    assert.equal(ddlExecutions, 1);
+    assert.equal(applied.length, 1);
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
   }

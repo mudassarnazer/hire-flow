@@ -171,6 +171,103 @@ export async function baselineExistingDatabase(db, migrationsDir = DEFAULT_MIGRA
   return { status: 'baselined', version: BASELINE_VERSION };
 }
 
+const TRANSACTION_CONTROL_PATTERN =
+  /(?:^|;)\s*(BEGIN(?:\s+(?:WORK|TRANSACTION))?|START\s+TRANSACTION|COMMIT(?:\s+(?:WORK|TRANSACTION|PREPARED))?|ROLLBACK(?:\s+(?:WORK|TRANSACTION|PREPARED|TO\s+(?:SAVEPOINT\s+)?[A-Za-z_][A-Za-z0-9_$]*))?|SAVEPOINT\s+[A-Za-z_][A-Za-z0-9_$]*|RELEASE\s+(?:SAVEPOINT\s+)?[A-Za-z_][A-Za-z0-9_$]*|PREPARE\s+TRANSACTION|END(?:\s+(?:WORK|TRANSACTION))?)\b/i;
+
+/**
+ * Strip SQL comments, single-quoted literals, and dollar-quoted blocks so only
+ * top-level SQL statements remain for transaction-control inspection.
+ *
+ * @param {string} sql
+ * @returns {string}
+ */
+export function stripSqlCommentsAndLiterals(sql) {
+  const input = String(sql);
+  let out = '';
+  let i = 0;
+
+  while (i < input.length) {
+    // Line comment: -- ... \n
+    if (input[i] === '-' && input[i + 1] === '-') {
+      while (i < input.length && input[i] !== '\n') i += 1;
+      continue;
+    }
+
+    // Block comment: /* ... */ (supports nesting)
+    if (input[i] === '/' && input[i + 1] === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < input.length && depth > 0) {
+        if (input[i] === '/' && input[i + 1] === '*') {
+          depth += 1;
+          i += 2;
+        } else if (input[i] === '*' && input[i + 1] === '/') {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      out += ' ';
+      continue;
+    }
+
+    // Single-quoted string literal: '...'
+    if (input[i] === "'") {
+      i += 1;
+      while (i < input.length) {
+        if (input[i] === "'" && input[i + 1] === "'") {
+          i += 2;
+        } else if (input[i] === "'") {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      out += ' ';
+      continue;
+    }
+
+    // Dollar-quoted block: $tag$ ... $tag$
+    if (input[i] === '$') {
+      const match = input.slice(i).match(/^\$([A-Za-z_][A-Za-z0-9_]*)?\$/);
+      if (match) {
+        const tag = match[0];
+        const endIdx = input.indexOf(tag, i + tag.length);
+        if (endIdx === -1) {
+          break;
+        }
+        i = endIdx + tag.length;
+        out += ' ';
+        continue;
+      }
+    }
+
+    out += input[i];
+    i += 1;
+  }
+
+  return out;
+}
+
+/**
+ * Reject migration files containing top-level transaction-control statements.
+ * The migration runner exclusively owns BEGIN/COMMIT/ROLLBACK.
+ *
+ * @param {string} sql
+ * @param {string} version
+ */
+export function assertNoTransactionControlStatements(sql, version) {
+  const topLevelSql = stripSqlCommentsAndLiterals(sql);
+  const match = topLevelSql.match(TRANSACTION_CONTROL_PATTERN);
+  if (match) {
+    throw new Error(
+      `Migration ${version} must not contain transaction-control statements (${match[1].trim().toUpperCase()}); the migration runner owns transactions`
+    );
+  }
+}
+
 /**
  * Apply pending SQL migrations in deterministic order inside a dedicated client.
  * Verifies checksums of already-applied migrations first.
@@ -198,24 +295,16 @@ export async function applyPendingMigrations(pool, migrationsDir = DEFAULT_MIGRA
         continue;
       }
 
-      const strippedLeadingComments = file.sql.replace(
-        /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))+/,
-        ''
-      );
-      const managesOwnTx = /^\s*BEGIN\b/i.test(strippedLeadingComments);
-      if (!managesOwnTx) {
-        await client.query('BEGIN');
-      }
+      assertNoTransactionControlStatements(file.sql, file.version);
 
+      await client.query('BEGIN');
       try {
         await client.query(file.sql);
         await client.query(
           `INSERT INTO public.schema_migrations (version, checksum) VALUES ($1, $2)`,
           [file.version, file.checksum]
         );
-        if (!managesOwnTx) {
-          await client.query('COMMIT');
-        }
+        await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         throw err;
