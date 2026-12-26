@@ -67,10 +67,15 @@ test('002_authentication_sessions.sql revokes default privileges and removes dir
 
   const activeSql = stripSqlCommentsAndLiterals(sql);
 
-  // Direct access to public.users and public.user_sessions must be completely revoked
+  // Direct access to public.users, public.user_sessions, and public.schema_migrations must be completely revoked
   assert.match(sql, /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.users\s+FROM\s+PUBLIC,\s*hireflow_app;/i);
   assert.match(sql, /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.user_sessions\s+FROM\s+PUBLIC,\s*hireflow_app;/i);
+  assert.match(sql, /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.schema_migrations\s+FROM\s+PUBLIC,\s*hireflow_app;/i);
   assert.equal(/GRANT\s+SELECT[\s\S]*?ON\s+public\.users\s+TO\s+hireflow_app/i.test(activeSql), false);
+
+  // Enforces Argon2id PHC format and well-formed session tokens
+  assert.match(sql, /\\\$argon2id\\\$v=\\d\+\\\$m=\\d\+,t=\\d\+,p=\\d\+\\\$/);
+  assert.match(sql, /\^\[A-Za-z0-9\._~\+\/=-\]\{32,512\}\$/);
 
   // Must not rely on user-settable app.current_user_id GUC
   assert.equal(/app\.current_user_id/i.test(activeSql), false);

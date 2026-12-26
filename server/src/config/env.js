@@ -9,8 +9,25 @@ const SERVER_ENV_PATH = path.resolve(__dirname, '../../.env');
 
 const booleanFlagSchema = z
   .enum(['true', 'false', '1', '0'])
-  .default('false')
   .transform((val) => val === 'true' || val === '1');
+
+function urlRequestsSsl(connectionUrl) {
+  if (!connectionUrl) return false;
+  try {
+    const parsed = new URL(connectionUrl);
+    const sslmode = parsed.searchParams.get('sslmode')?.trim().toLowerCase();
+    const ssl = parsed.searchParams.get('ssl')?.trim().toLowerCase();
+    if (sslmode) {
+      return ['require', 'verify-ca', 'verify-full', 'prefer', 'allow'].includes(sslmode);
+    }
+    if (ssl) {
+      return ssl === 'true' || ssl === '1';
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 
 const originSchema = z
   .string({ required_error: 'CLIENT_ORIGIN is required' })
@@ -181,7 +198,7 @@ const envSchema = z
     PGUSER: z.string().trim().min(1).optional(),
     PGPASSWORD: createPasswordSchema('PGPASSWORD').optional(),
 
-    DB_SSL: booleanFlagSchema,
+    DB_SSL: booleanFlagSchema.optional(),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
     DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(30000).default(5000),
     DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
@@ -214,7 +231,7 @@ const migrationEnvSchema = z
     MIGRATION_PGUSER: z.string().trim().min(1).optional(),
     MIGRATION_PGPASSWORD: createPasswordSchema('MIGRATION_PGPASSWORD').optional(),
 
-    DB_SSL: booleanFlagSchema,
+    DB_SSL: booleanFlagSchema.optional(),
     MIGRATION_DB_SSL: z.enum(['true', 'false', '1', '0']).optional(),
     MIGRATION_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(10000),
     MIGRATION_QUERY_TIMEOUT_MS: z.coerce.number().int().min(500).max(600000).default(60000),
@@ -246,8 +263,12 @@ const migrationEnvSchema = z
  * @returns {Readonly<Record<string, unknown>>}
  */
 export function parseEnv(rawEnv = process.env) {
-  const normalized = stripEmptyKeys(rawEnv, RUNTIME_DB_KEYS);
+  const normalized = stripEmptyKeys(rawEnv, [...RUNTIME_DB_KEYS, 'DB_SSL']);
   const parsed = parseWithSchema(envSchema, normalized);
+
+  if (parsed.DB_SSL === undefined) {
+    parsed.DB_SSL = urlRequestsSsl(parsed.DATABASE_URL);
+  }
 
   if (!parsed.DATABASE_URL && !parsed.PGPORT) {
     parsed.PGPORT = 5432;
@@ -264,7 +285,7 @@ export function parseEnv(rawEnv = process.env) {
  * @returns {Readonly<Record<string, unknown>>}
  */
 export function parseMigrationEnv(rawEnv = process.env) {
-  const normalized = stripEmptyKeys(rawEnv, [...MIGRATION_DB_KEYS, 'MIGRATION_DB_SSL']);
+  const normalized = stripEmptyKeys(rawEnv, [...MIGRATION_DB_KEYS, 'DB_SSL', 'MIGRATION_DB_SSL']);
   const parsed = parseWithSchema(migrationEnvSchema, normalized);
 
   if (!parsed.MIGRATION_DATABASE_URL && !parsed.MIGRATION_PGPORT) {
@@ -273,6 +294,8 @@ export function parseMigrationEnv(rawEnv = process.env) {
 
   if (parsed.MIGRATION_DB_SSL !== undefined) {
     parsed.DB_SSL = parsed.MIGRATION_DB_SSL === 'true' || parsed.MIGRATION_DB_SSL === '1';
+  } else if (parsed.DB_SSL === undefined) {
+    parsed.DB_SSL = urlRequestsSsl(parsed.MIGRATION_DATABASE_URL);
   }
   delete parsed.MIGRATION_DB_SSL;
 

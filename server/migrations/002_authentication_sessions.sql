@@ -63,6 +63,15 @@ ALTER DEFAULT PRIVILEGES FOR ROLE hireflow_migrator IN SCHEMA public
 -- Direct runtime access to public.users is removed; all auth reads/writes use SECURITY DEFINER functions.
 REVOKE ALL ON TABLE public.users FROM PUBLIC, hireflow_app;
 
+-- Explicitly revoke any prior default-privilege grants on migration metadata table
+-- (created by the migration runner before this migration's ALTER DEFAULT PRIVILEGES runs).
+DO $$
+BEGIN
+  IF pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL THEN
+    REVOKE ALL ON TABLE public.schema_migrations FROM PUBLIC, hireflow_app;
+  END IF;
+END $$;
+
 -- ============================================================================
 -- 3. HARDEN public.users (Activation, suspension, password change, normalized email)
 -- ============================================================================
@@ -229,8 +238,11 @@ BEGIN
     RAISE EXCEPTION 'Email must not be empty' USING ERRCODE = '22023';
   END IF;
 
-  IF p_password_hash IS NULL OR pg_catalog.length(p_password_hash) = 0 THEN
-    RAISE EXCEPTION 'Password hash must not be empty' USING ERRCODE = '22023';
+  IF p_password_hash IS NULL
+     OR pg_catalog.length(pg_catalog.btrim(p_password_hash)) = 0
+     OR p_password_hash <> pg_catalog.btrim(p_password_hash)
+     OR p_password_hash !~ '^\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/=_-]+\$[A-Za-z0-9+/=_-]+$' THEN
+    RAISE EXCEPTION 'Password hash must be a valid Argon2id PHC string' USING ERRCODE = '22023';
   END IF;
 
   IF p_role IS NULL OR p_role NOT IN ('student', 'company') THEN
@@ -298,11 +310,13 @@ DECLARE
   v_token_hash text;
   v_verified boolean := false;
 BEGIN
-  IF p_raw_token IS NULL OR pg_catalog.length(p_raw_token) < 32 THEN
-    RAISE EXCEPTION 'Session token must be at least 32 characters' USING ERRCODE = '22023';
+  IF p_raw_token IS NULL
+     OR pg_catalog.length(p_raw_token) < 32
+     OR p_raw_token !~ '^[A-Za-z0-9._~+/=-]{32,512}$' THEN
+    RAISE EXCEPTION 'Session token must be a well-formed token of at least 32 characters' USING ERRCODE = '22023';
   END IF;
 
-  IF p_password_hash IS NULL OR pg_catalog.length(p_password_hash) = 0 THEN
+  IF p_password_hash IS NULL OR pg_catalog.length(pg_catalog.btrim(p_password_hash)) = 0 THEN
     RAISE EXCEPTION 'Credential verification required to create session' USING ERRCODE = '42501';
   END IF;
 
@@ -385,7 +399,8 @@ DECLARE
   v_max_idle_ttl CONSTANT interval := interval '2 hours';
   v_token_hash text;
 BEGIN
-  IF p_raw_token IS NULL OR pg_catalog.length(p_raw_token) < 32 THEN
+  IF p_raw_token IS NULL
+     OR p_raw_token !~ '^[A-Za-z0-9._~+/=-]{32,512}$' THEN
     RETURN;
   END IF;
 
@@ -437,7 +452,8 @@ DECLARE
   v_token_hash text;
   v_updated integer;
 BEGIN
-  IF p_raw_token IS NULL OR pg_catalog.length(p_raw_token) < 32 THEN
+  IF p_raw_token IS NULL
+     OR p_raw_token !~ '^[A-Za-z0-9._~+/=-]{32,512}$' THEN
     RETURN false;
   END IF;
 
@@ -477,7 +493,8 @@ DECLARE
   v_user_id bigint;
   v_updated bigint;
 BEGIN
-  IF p_raw_token IS NULL OR pg_catalog.length(p_raw_token) < 32 THEN
+  IF p_raw_token IS NULL
+     OR p_raw_token !~ '^[A-Za-z0-9._~+/=-]{32,512}$' THEN
     RETURN 0;
   END IF;
 
@@ -531,12 +548,16 @@ DECLARE
   v_token_hash text;
   v_user_id bigint;
 BEGIN
-  IF p_raw_token IS NULL OR pg_catalog.length(p_raw_token) < 32 THEN
+  IF p_raw_token IS NULL
+     OR p_raw_token !~ '^[A-Za-z0-9._~+/=-]{32,512}$' THEN
     RETURN false;
   END IF;
 
-  IF p_new_password_hash IS NULL OR pg_catalog.length(p_new_password_hash) = 0 THEN
-    RAISE EXCEPTION 'New password hash must not be empty' USING ERRCODE = '22023';
+  IF p_new_password_hash IS NULL
+     OR pg_catalog.length(pg_catalog.btrim(p_new_password_hash)) = 0
+     OR p_new_password_hash <> pg_catalog.btrim(p_new_password_hash)
+     OR p_new_password_hash !~ '^\$argon2id\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/=_-]+\$[A-Za-z0-9+/=_-]+$' THEN
+    RAISE EXCEPTION 'New password hash must be a valid Argon2id PHC string' USING ERRCODE = '22023';
   END IF;
 
   v_token_hash := pg_catalog.encode(

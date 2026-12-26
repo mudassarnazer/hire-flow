@@ -269,3 +269,40 @@ test('redactSensitiveText scrubs PostgreSQL URIs and password fragments', () => 
   assert.match(redacted, /postgresql:\/\/\[REDACTED\]/);
   assert.match(redacted, /password=\[REDACTED\]/);
 });
+
+test('createDbPool and createMigrationPool resolve URL SSL vs explicit SSL precedence', async () => {
+  const runtimeUrlSslEnv = parseEnv({
+    NODE_ENV: 'production',
+    CLIENT_ORIGIN: 'https://app.example.com',
+    DATABASE_URL: 'postgresql://hireflow_app:secret123@db.example.com:5432/hireflow?sslmode=require',
+  });
+  const runtimeUrlSslPool = createDbPool(runtimeUrlSslEnv);
+  try {
+    assert.deepEqual(runtimeUrlSslPool.options.ssl, { rejectUnauthorized: true });
+  } finally {
+    await closeDbPool(runtimeUrlSslPool);
+  }
+
+  const runtimeExplicitOffEnv = parseEnv({
+    NODE_ENV: 'development',
+    CLIENT_ORIGIN: 'http://localhost:5173',
+    DATABASE_URL: 'postgresql://hireflow_app:secret123@localhost:5432/hireflow_dev?sslmode=require',
+    DB_SSL: 'false',
+  });
+  const runtimeExplicitOffPool = createDbPool(runtimeExplicitOffEnv);
+  try {
+    assert.equal(runtimeExplicitOffPool.options.ssl, false);
+  } finally {
+    await closeDbPool(runtimeExplicitOffPool);
+  }
+
+  const migrationUrlSslPool = createMigrationPool({
+    MIGRATION_DATABASE_URL:
+      'postgresql://hireflow_migrator:migsecret123@db.example.com:5432/hireflow?ssl=true',
+  });
+  try {
+    assert.deepEqual(migrationUrlSslPool.options.ssl, { rejectUnauthorized: true });
+  } finally {
+    await closeDbPool(migrationUrlSslPool);
+  }
+});

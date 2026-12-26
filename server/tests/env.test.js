@@ -345,3 +345,33 @@ test('loadEnv and loadMigrationEnv isolate credentials when sharing a temporary 
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('parseEnv and parseMigrationEnv respect URL SSL parameters unless explicitly overridden', () => {
+  const urlRequireRuntime = parseEnv({
+    NODE_ENV: 'production',
+    CLIENT_ORIGIN: 'https://app.example.com',
+    DATABASE_URL: 'postgresql://hireflow_app:secret123@db.example.com:5432/hireflow?sslmode=require',
+  });
+  assert.equal(urlRequireRuntime.DB_SSL, true);
+
+  const explicitDevOverrideRuntime = parseEnv({
+    NODE_ENV: 'development',
+    CLIENT_ORIGIN: 'http://localhost:5173',
+    DATABASE_URL: 'postgresql://hireflow_app:secret123@localhost:5432/hireflow_dev?sslmode=require',
+    DB_SSL: 'false',
+  });
+  assert.equal(explicitDevOverrideRuntime.DB_SSL, false);
+
+  const urlRequireMigration = parseMigrationEnv({
+    MIGRATION_DATABASE_URL:
+      'postgresql://hireflow_migrator:migsecret123@db.example.com:5432/hireflow?sslmode=verify-full',
+  });
+  assert.equal(urlRequireMigration.DB_SSL, true);
+
+  const explicitMigrationOverride = parseMigrationEnv({
+    MIGRATION_DATABASE_URL:
+      'postgresql://hireflow_migrator:migsecret123@localhost:5432/hireflow_dev?sslmode=require',
+    MIGRATION_DB_SSL: 'false',
+  });
+  assert.equal(explicitMigrationOverride.DB_SSL, false);
+});

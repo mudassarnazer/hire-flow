@@ -408,3 +408,68 @@ test('applyPendingMigrations serializes concurrent runners via advisory lock and
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('applyPendingMigrations releases pool client and skips unlock when pg_advisory_lock fails', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hireflow-mig-lock-fail-'));
+  let checkedOut = false;
+  let shouldFailLock = true;
+  let unlockCalls = 0;
+  let appliedCount = 0;
+
+  try {
+    await fs.writeFile(path.join(tempDir, '002_lock_recovery.sql'), 'CREATE TABLE public.l1 (id int);');
+
+    const singleClientPool = {
+      async connect() {
+        if (checkedOut) {
+          throw new Error('Pool exhausted: previous client was leaked');
+        }
+        checkedOut = true;
+        return {
+          release() {
+            checkedOut = false;
+          },
+          async query(q) {
+            if (q.includes('pg_advisory_lock')) {
+              if (shouldFailLock) {
+                throw new Error('simulated lock acquisition failure');
+              }
+              return { rows: [] };
+            }
+            if (q.includes('pg_advisory_unlock')) {
+              unlockCalls += 1;
+              return { rows: [] };
+            }
+            if (q.includes("to_regclass('public.schema_migrations')")) {
+              return { rows: [{ exists: true }] };
+            }
+            if (q.includes('FROM public.schema_migrations')) {
+              return { rows: [] };
+            }
+            if (q.includes('INSERT INTO public.schema_migrations')) {
+              appliedCount += 1;
+              return { rows: [] };
+            }
+            return { rows: [] };
+          },
+        };
+      },
+    };
+
+    await assert.rejects(
+      () => applyPendingMigrations(singleClientPool, tempDir),
+      /simulated lock acquisition failure/
+    );
+    assert.equal(checkedOut, false, 'Client must be released when pg_advisory_lock fails');
+    assert.equal(unlockCalls, 0, 'pg_advisory_unlock must not be called when lock was not acquired');
+
+    // Subsequent migration attempt must be able to acquire the single pool client and succeed
+    shouldFailLock = false;
+    await applyPendingMigrations(singleClientPool, tempDir);
+    assert.equal(checkedOut, false);
+    assert.equal(unlockCalls, 1);
+    assert.equal(appliedCount, 1);
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});

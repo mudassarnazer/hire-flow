@@ -278,10 +278,12 @@ export function assertNoTransactionControlStatements(sql, version) {
 export async function applyPendingMigrations(pool, migrationsDir = DEFAULT_MIGRATIONS_DIR) {
   const files = await loadMigrationFiles(migrationsDir);
   const client = await pool.connect();
-
-  await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+  let lockAcquired = false;
 
   try {
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+    lockAcquired = true;
+
     await ensureMigrationsTable(client);
     const appliedRows = await getAppliedMigrations(client);
     const appliedMap = new Map(appliedRows.map((row) => [row.version, row]));
@@ -311,7 +313,9 @@ export async function applyPendingMigrations(pool, migrationsDir = DEFAULT_MIGRA
       }
     }
   } finally {
-    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => {});
+    if (lockAcquired) {
+      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => {});
+    }
     client.release();
   }
 }
