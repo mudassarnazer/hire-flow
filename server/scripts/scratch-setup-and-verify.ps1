@@ -128,7 +128,7 @@ SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
 
   # 7. Idempotent Setup (only if -Mode SetupAndVerify)
   if ($Mode -eq 'SetupAndVerify') {
-    $setupSql = @"
+    $setupSql = @'
 BEGIN;
 
 REVOKE ALL ON DATABASE hireflow_scratch FROM PUBLIC;
@@ -139,7 +139,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA public TO hireflow_migrator;
 GRANT USAGE ON SCHEMA public TO hireflow_app;
 
-DO \$\$
+DO $$
 BEGIN
   -- Apply baseline 001 runtime default privileges only before Migration 002 hardens them
   IF pg_catalog.to_regclass('public.user_sessions') IS NULL THEN
@@ -148,10 +148,10 @@ BEGIN
     ALTER DEFAULT PRIVILEGES FOR ROLE hireflow_migrator IN SCHEMA public
       GRANT USAGE ON SEQUENCES TO hireflow_app;
   END IF;
-END \$\$;
+END $$;
 
 COMMIT;
-"@
+'@
     $null = Invoke-PsqlQuery -Sql $setupSql
   }
 
